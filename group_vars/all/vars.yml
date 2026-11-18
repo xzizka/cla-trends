@@ -170,4 +170,127 @@ importer_defaults:
 #         # `align` u Influxu: okraje oken nesmí ukládat neúplné buckety.
 #         align: "1m"
 #         metric_name: app_queue_depth # default: jméno dotazu
-importer_sources: []
+# KB cloud nprod Mimir — one source per tenant; X-Scope-OrgID selects the
+# database (k8s-kb-nprod-debug = Grafana datasource P-K8S). No auth, internal
+# certificate (= curl --insecure). Chosen from tools/prometheus-survey.py
+# (2026-11-18) — same set as deploy/compose/config/sources.yml: only aggregates — raw series are far too many (k8s-kb-nprod-
+# debug has 20k metric names and labels with >1M values). Tenants
+# k8s-kb-nprod-otel and k8s-nprod-otel were EMPTY in the survey -> not used.
+#
+# Size knobs if Mimir refuses a window (response size / max series):
+#   max_points_per_request  -> shorter windows (window = step x points)
+#   narrower `by (...)` or a label filter, e.g. {cluster="k8s-nprod-3295"}
+importer_sources:
+  # ---- k8s infrastructure, per cluster (~312 clusters) ----------------------
+  - &kbcloud
+    name: kbcloud-k8s-cluster
+    type: prometheus
+    url: https://prometheus-nprod.mon.kbcloud:28080/prometheus
+    tls_verify: false
+    headers: {X-Scope-OrgID: k8s-nprod-debug}
+    extra_labels: {tenant: k8s-nprod-debug}
+    schedule: {every: 15m}
+    end_lag: 2m               # Mimir ingest lag: do not watermark past half-written data
+    step: 60s
+    max_points_per_request: 240     # 4h windows
+    queries:
+      - name: pods_by_phase
+        query: sum by (cluster, phase) (kube_pod_status_phase)
+        metric_name: k8s_pods_by_phase
+      - name: nodes_not_ready
+        query: sum by (cluster) (kube_node_status_condition{condition="Ready", status!="true"})
+        metric_name: k8s_nodes_not_ready
+      - name: nodes_total
+        query: count by (cluster) (kube_node_status_condition{condition="Ready", status="true"})
+        metric_name: k8s_nodes_total
+      - name: node_cpu_util
+        query: avg by (cluster) (instance:node_cpu_utilisation:rate5m)
+        metric_name: k8s_node_cpu_utilisation_avg
+      - name: node_mem_util
+        query: avg by (cluster) (instance:node_memory_utilisation:ratio)
+        metric_name: k8s_node_memory_utilisation_avg
+      - name: container_restarts
+        query: sum by (cluster) (increase(kube_pod_container_status_restarts_total[5m]))
+        metric_name: k8s_container_restarts_5m
+      - name: targets_up
+        query: sum by (cluster) (up)
+        metric_name: k8s_targets_up
+      - name: targets_down
+        query: count by (cluster) (up == 0)
+        metric_name: k8s_targets_down
+
+  # ---- k8s infrastructure, per namespace (up to ~6.4k namespaces) ----------
+  # Heaviest group: 5 min step, 1h windows, 2-day first-run backfill to spare Mimir.
+  - <<: *kbcloud
+    name: kbcloud-k8s-namespace
+    step: 5m
+    max_points_per_request: 12      # 1h windows
+    max_lookback: 2d
+    queries:
+      - name: ns_cpu_usage
+        query: sum by (cluster, namespace) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)
+        metric_name: k8s_ns_cpu_usage_cores
+      - name: ns_mem_working_set
+        query: sum by (cluster, namespace) (node_namespace_pod_container:container_memory_working_set_bytes)
+        metric_name: k8s_ns_memory_working_set_bytes
+      - name: ns_cpu_requests
+        query: sum by (cluster, namespace) (namespace_cpu:kube_pod_container_resource_requests:sum)
+        metric_name: k8s_ns_cpu_requests_cores
+      - name: ns_cpu_limits
+        query: sum by (cluster, namespace) (namespace_cpu:kube_pod_container_resource_limits:sum)
+        metric_name: k8s_ns_cpu_limits_cores
+      - name: ns_mem_requests
+        query: sum by (cluster, namespace) (namespace_memory:kube_pod_container_resource_requests:sum)
+        metric_name: k8s_ns_memory_requests_bytes
+      - name: ns_mem_limits
+        query: sum by (cluster, namespace) (namespace_memory:kube_pod_container_resource_limits:sum)
+        metric_name: k8s_ns_memory_limits_bytes
+      - name: ns_restarts
+        query: sum by (cluster, namespace) (increase(kube_pod_container_status_restarts_total[5m]))
+        metric_name: k8s_ns_container_restarts_5m
+
+  # ---- application health, per cluster (k8s-kb-nprod-debug) ---------------
+  - <<: *kbcloud
+    name: kbcloud-kb-health
+    headers: {X-Scope-OrgID: k8s-kb-nprod-debug}
+    extra_labels: {tenant: k8s-kb-nprod-debug}
+    queries:
+      - name: health_check_count
+        query: count by (cluster) (health_check)
+        metric_name: kb_health_check_count
+      - name: targets_up
+        query: sum by (cluster) (up)
+        metric_name: kb_targets_up
+      - name: targets_down
+        query: count by (cluster) (up == 0)
+        metric_name: kb_targets_down
+
+  # ---- Linux servers, per instance (44 nodes, os-linux-nprod) --------------
+  # Computed from raw node_exporter series: the instance:* recording rules
+  # cover only 25 of the 44 instances.
+  - <<: *kbcloud
+    name: kbcloud-os-linux
+    headers: {X-Scope-OrgID: os-linux-nprod}
+    extra_labels: {tenant: os-linux-nprod}
+    queries:
+      - name: cpu_util
+        query: 1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))
+        metric_name: node_cpu_utilisation
+      - name: load1
+        query: node_load1
+      - name: mem_available
+        query: node_memory_MemAvailable_bytes
+      - name: mem_total
+        query: node_memory_MemTotal_bytes
+      - name: fs_avail
+        query: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+      - name: fs_size
+        query: node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}
+      - name: net_rx
+        query: sum by (instance) (rate(node_network_receive_bytes_total{device!="lo"}[5m]))
+        metric_name: node_network_receive_bytes_rate
+      - name: net_tx
+        query: sum by (instance) (rate(node_network_transmit_bytes_total{device!="lo"}[5m]))
+        metric_name: node_network_transmit_bytes_rate
+      - name: up
+        query: up
