@@ -59,6 +59,42 @@ sources: []
 #       - name: up
 #         query: up
 #
+#   # KB cloud nprod Mimir — one source per tenant (X-Scope-OrgID selects the
+#   # database; k8s-kb-nprod-debug = Grafana datasource P-K8S). No auth, the
+#   # endpoint has an internal certificate (curl --insecure). Queries TBD from
+#   # tools/prometheus-survey.py output. Mimir limits the response size: if a
+#   # window is refused, lower max_points_per_request (shorter windows) or
+#   # narrow the query by labels, e.g. {cluster="k8s-nprod-3295"}.
+#   - &kbcloud
+#     name: kb-nprod-debug
+#     type: prometheus
+#     url: https://prometheus-nprod.mon.kbcloud:28080/prometheus
+#     tls_verify: false
+#     schedule: {every: 15m}
+#     step: 60s
+#     max_points_per_request: 240     # 4h windows at 60s step
+#     headers: {X-Scope-OrgID: k8s-kb-nprod-debug}
+#     extra_labels: {tenant: k8s-kb-nprod-debug}
+#     queries:
+#       - name: health_check_count
+#         query: count by (cluster) (health_check)
+#         metric_name: health_check_count
+#   - <<: *kbcloud
+#     name: kb-nprod-otel
+#     headers: {X-Scope-OrgID: k8s-kb-nprod-otel}
+#     extra_labels: {tenant: k8s-kb-nprod-otel}
+#     queries: [...]
+#   - <<: *kbcloud
+#     name: nprod-debug
+#     headers: {X-Scope-OrgID: k8s-nprod-debug}
+#     extra_labels: {tenant: k8s-nprod-debug}
+#     queries: [...]
+#   - <<: *kbcloud
+#     name: nprod-otel
+#     headers: {X-Scope-OrgID: k8s-nprod-otel}
+#     extra_labels: {tenant: k8s-nprod-otel}
+#     queries: [...]
+#
 #   # InfluxDB 1.x (InfluxQL)
 #   - name: influx-legacy
 #     type: influxdb1
