@@ -2,23 +2,39 @@
   "uid": "metrics-tiered-trend",
   "title": "Metrics trend (raw → 1h → 4h)",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "timezone": "browser",
   "refresh": "",
-  "time": { "from": "now-7d", "to": "now" },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
   "templating": {
     "list": [
       {
         "name": "metric_name",
         "type": "query",
         "label": "Metric",
-        "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescaledb" },
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "timescaledb"
+        },
         "query": "SELECT DISTINCT metric_name FROM metrics_raw ORDER BY 1",
         "refresh": 1,
         "sort": 1,
         "includeAll": false,
         "multi": false
+      },
+      {
+        "name": "series_filter",
+        "type": "textbox",
+        "label": "Series filter (regex)",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
       }
     ]
   },
@@ -27,9 +43,17 @@
       "id": 1,
       "type": "timeseries",
       "title": "$metric_name",
-      "description": "Stitched trend across all three retention tiers: metrics_raw (last 7 days, native resolution) -> metrics_1h (7 days-3 months) -> metrics_4h (older than 3 months). Each sub-query only touches its own time slice, so this stays cheap even when zoomed out to months.",
-      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 0 },
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescaledb" },
+      "description": "Stitched trend across all three retention tiers: metrics_raw (last 7 days) -> metrics_1h (7 days-3 months) -> metrics_4h (older). One series per label set (all labels except source/tenant), averaged into buckets of the panel's interval so the row count follows the panel width, not the raw sample count (Grafana caps SQL results at 1M rows). Metrics with thousands of series (k8s_ns_*): narrow them with 'Series filter', a regex on the series name, e.g. cluster: k8s-nprod-0497.",
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -43,16 +67,24 @@
         "overrides": []
       },
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       },
       "targets": [
         {
           "refId": "A",
           "format": "time_series",
           "editorMode": "code",
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescaledb" },
-          "rawSql": "SELECT\n  time AS \"time\",\n  labels->>'instance' AS instance,\n  value\nFROM metrics_raw\nWHERE metric_name = '$metric_name'\n  AND time > now() - interval '7 days'\n  AND $__timeFilter(time)\n\nUNION ALL\n\nSELECT\n  bucket AS \"time\",\n  labels->>'instance' AS instance,\n  avg_value AS value\nFROM metrics_1h\nWHERE metric_name = '$metric_name'\n  AND bucket <= now() - interval '7 days'\n  AND bucket > now() - interval '90 days'\n  AND $__timeFilter(bucket)\n\nUNION ALL\n\nSELECT\n  bucket AS \"time\",\n  labels->>'instance' AS instance,\n  avg_value AS value\nFROM metrics_4h\nWHERE metric_name = '$metric_name'\n  AND bucket <= now() - interval '90 days'\n  AND $__timeFilter(bucket)\n\nORDER BY 1"
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "rawSql": "SELECT\n  time_bucket(make_interval(secs => GREATEST($__interval_ms, 1000) / 1000.0), time) AS \"time\",\n  regexp_replace((labels - 'source' - 'tenant')::text, '[{}\"]', '', 'g') AS series,\n  avg(value) AS value\nFROM metrics_raw\nWHERE metric_name = '$metric_name'\n  AND time > now() - interval '7 days'\n  AND $__timeFilter(time)\n  AND regexp_replace((labels - 'source' - 'tenant')::text, '[{}\"]', '', 'g') ~ '$series_filter'\nGROUP BY 1, 2\n\nUNION ALL\n\nSELECT\n  time_bucket(make_interval(secs => GREATEST($__interval_ms, 3600000) / 1000.0), bucket) AS \"time\",\n  regexp_replace((labels - 'source' - 'tenant')::text, '[{}\"]', '', 'g') AS series,\n  avg(avg_value) AS value\nFROM metrics_1h\nWHERE metric_name = '$metric_name'\n  AND bucket <= now() - interval '7 days'\n  AND bucket > now() - interval '90 days'\n  AND $__timeFilter(bucket)\n  AND regexp_replace((labels - 'source' - 'tenant')::text, '[{}\"]', '', 'g') ~ '$series_filter'\nGROUP BY 1, 2\n\nUNION ALL\n\nSELECT\n  time_bucket(make_interval(secs => GREATEST($__interval_ms, 14400000) / 1000.0), bucket) AS \"time\",\n  regexp_replace((labels - 'source' - 'tenant')::text, '[{}\"]', '', 'g') AS series,\n  avg(avg_value) AS value\nFROM metrics_4h\nWHERE metric_name = '$metric_name'\n  AND bucket <= now() - interval '90 days'\n  AND $__timeFilter(bucket)\n  AND regexp_replace((labels - 'source' - 'tenant')::text, '[{}\"]', '', 'g') ~ '$series_filter'\nGROUP BY 1, 2\n\nORDER BY 1"
         }
       ]
     }
