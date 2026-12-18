@@ -86,6 +86,14 @@ který v tu chvíli už dávno obsahuje odpovídající hodinové agregáty
 (refresh policy běží průběžně s `start_offset => 3 days`, takže nikdy
 nečeká na poslední chvíli před smazáním raw dat).
 
+**Překryv vrstev je záměrný.** Agregace raw data jen kopíruje, nic
+nemaže, takže např. posledních 7 dní je současně v `metrics_raw` i
+`metrics_1h` (a hodinová historie dál žije v `metrics_1h`, když už z raw
+zmizela). V dashboardu „Metrics trend“ se to nesčítá: každá vrstva má v
+dotazu vlastní časový úsek (raw < 7 dní, 1h 7–90 dní, 4h > 90 dní). Jen na
+švu 7 dní může mít řada při bodech ≥ 1 h jeden bod se stejným časem
+ze dvou vrstev (kosmetický svislý skok; řešitelné zarovnáním hranice).
+
 ## Prostor na disku
 
 Na fedora-podman (master branch) měl cílový stroj jen **13 GB volného
@@ -103,6 +111,29 @@ celého nasazení obecně:
 - Pokud objem metrik z externího Prometheus poroste, zvažte zvětšení disku
   VM nebo přesun `timescaledb-data` volume na samostatný větší disk.
 
+**Velikost disku pro DB není nikde nastavená.** `timescaledb-data` je
+pojmenovaný Docker volume s driverem `local` bez voleb
+(`roles/docker_base/tasks/main.yml`) = adresář v Docker data-root
+(typicky `/var/lib/docker/volumes/timescaledb-data/_data`), bez kvóty,
+sdílí volné místo celého filesystému. Raw se po 7 dnech ustálí, 1h po 90
+dnech; **jediné, co roste trvale, je `metrics_4h`** (bez retence i bez
+komprese, při ~40k řadách kolem 250k řádků/den). Měření:
+
+```bash
+sudo df -h "$(sudo docker info --format '{{.DockerRootDir}}')"
+sudo docker exec -i timescaledb psql -U postgres -d metrics <<'SQL'
+SELECT pg_size_pretty(pg_database_size('metrics')) AS db_total;
+SELECT 'metrics_raw' AS tier, pg_size_pretty(hypertable_size('metrics_raw')) AS size
+UNION ALL
+SELECT view_name, pg_size_pretty(hypertable_size(
+         format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name)::regclass))
+FROM timescaledb_information.continuous_aggregates;
+SELECT pg_size_pretty(before_compression_total_bytes) AS pred,
+       pg_size_pretty(after_compression_total_bytes)  AS po
+FROM hypertable_compression_stats('metrics_raw');
+SQL
+```
+
 ## Reapplikace schématu
 
 `docker-entrypoint-initdb.d` skripty (v `roles/timescaledb/files/init/` a
@@ -117,6 +148,16 @@ tyto SQL soubory aplikuje znovu explicitně při **každém** spuštění (task
 (`IF NOT EXISTS` / `if_not_exists => true`), takže je to bezpečné —
 stačí upravit SQL (např. `retention_1h_days`) a spustit
 `ansible-playbook playbook.yml`, žádný ruční zásah není potřeba.
+
+**Pozor na refresh v reaplikovaném SQL.** Retence (`drop_chunks`) označí
+smazaný úsek zdroje jako invalidovaný a `refresh_continuous_aggregate`
+přes takový úsek ho přepočítá z prázdných dat = **smaže řádky agregátu**.
+Původní `03-policies.sql` končil `refresh_continuous_aggregate(..., NULL,
+NULL)`, takže každý běh playbooku mazal historii 1h/4h starší než 7 dní
+(ověřeno na TimescaleDB 2.29.2). Okna se proto drží uvnitř retence zdroje:
+`metrics_1h` od `now() - 7 days`, `metrics_4h` od `now() - 10 days`. To
+stačí i na dohnání výpadku importeru kratšího než 7 dní. Při delším
+výpadku jsou raw data pryč a dohnat se nedají.
 
 ## Co záměrně NENÍ součástí tohoto nasazení
 

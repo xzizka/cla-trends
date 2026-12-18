@@ -109,6 +109,16 @@ a že tam je Docker daemon nastartovaný. Pokud ne, preflight v
 
 - Grafana: `http://192.168.122.115:3000` (LAN), uživatel `admin`, heslo viz
   `group_vars/all/vault.yml` (`ansible-vault view group_vars/all/vault.yml`).
+  - Heslo z vaultu (`GF_SECURITY_ADMIN_PASSWORD`) Grafana použije jen při
+    prvním startu nad prázdným volume `grafana-data`; pozdější změna ve
+    vaultu se neprojeví. Reset (heslo nezůstane v historii shellu):
+    `read -rsp 'Heslo: ' PW; printf '%s' "$PW" | docker exec -i grafana grafana cli admin reset-admin-password --password-from-stdin; unset PW`
+    a totéž heslo pak ulož do vaultu.
+  - Registrace je vypnutá (`GF_USERS_ALLOW_SIGN_UP=false`), další účty
+    zakládá admin: *Administration → Users and access → Users → New user*
+    (role Viewer stačí na prohlížení), nebo `POST /api/admin/users`.
+  - Provisionovaný dashboard přepíše další běh playbooku; trvalé změny patří
+    do `roles/grafana/files/provisioning/dashboards-json/*.json`.
 - TimescaleDB: `psql` není nainstalovaný na hostiteli, jde se přes kontejner:
   `docker exec -it timescaledb psql -U postgres -d metrics`
 - Receiver zdraví: `curl http://192.168.122.115:9201/healthz`
