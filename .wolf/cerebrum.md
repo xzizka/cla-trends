@@ -1,6 +1,7 @@
 # Cerebrum — CLA-grafana
 
 ## User Preferences
+- [2026-12-18] Repo github.com/xzizka/cla-trends je PUBLIC; uživatel po upozornění výslovně chtěl pushnout i commity s interními kbcloud údaji (hostname Mimiru, tenanty). Před pushem nových interních údajů na to dál upozornit, rozhodnutí je jeho.
 - [2026-12-18] Na konci práce chce „commitni a ulož práci“: commit kódu + dokumentace zjištění do docs/README + paměť/.wolf, pak session zavře a otevře až při další práci. Otázky typu „jak/kolik“ zodpovědět i zapsat do docs (AGGREGATION-DESIGN.md, README Přístup).
 - User explicitly invited clarifying questions on ambiguous infra decisions
   ("Pokud budeš potřebovat, tak se doptej") — asked about ingestion mechanism,

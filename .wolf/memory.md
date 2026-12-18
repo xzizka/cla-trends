@@ -82,3 +82,4 @@
 | 13:10 | compose switched to stock timescaledb/grafana images + bind mounts; own images renamed lojdr/metrics-{receiver,importer}; sync-compose.sh; local e2e ok | deploy/, docker/ | ok | ~30k |
 | 18:04 | metrics_1h/4h history wipe on redeploy found+fixed (bounded refresh windows in 03-policies.sql, both copies), verified on throwaway TimescaleDB 2.29.2; dashboard tier overlap analysed (only seam bucket) | roles/timescaledb/files/init/03-policies.sql, deploy/compose/timescaledb/03-policies.sql | ok, not committed | ~15k |
 | 08:23 | session end: docs (tier overlap, refresh-window gotcha, disk/no volume limit, 4h unbounded) + README Grafana login/reset/users; committed 03-policies fix | docs/AGGREGATION-DESIGN.md, README.md | ok | ~5k |
+| 08:28 | session end: pushed branch docker to origin (github.com/xzizka/cla-trends, PUBLIC) at user's explicit request after warning about internal kbcloud hostnames/tenants in the commits | — | ok | ~2k |
