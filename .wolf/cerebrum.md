@@ -1,6 +1,7 @@
 # Cerebrum — CLA-grafana
 
 ## User Preferences
+- [2026-12-18] Na konci práce chce „commitni a ulož práci“: commit kódu + dokumentace zjištění do docs/README + paměť/.wolf, pak session zavře a otevře až při další práci. Otázky typu „jak/kolik“ zodpovědět i zapsat do docs (AGGREGATION-DESIGN.md, README Přístup).
 - User explicitly invited clarifying questions on ambiguous infra decisions
   ("Pokud budeš potřebovat, tak se doptej") — asked about ingestion mechanism,
   credential handling, and Grafana network exposure before building; this was
@@ -314,6 +315,7 @@
   `docker compose up` there took 4m40s, almost all of it Docker Hub pulls.
 
 ## Do-Not-Repeat
+- [2026-11-30] Never `refresh_continuous_aggregate(..., NULL, NULL)` in SQL that is re-applied on deploy: retention drop_chunks invalidates the dropped range and a refresh over it DELETES the rollup rows (verified TimescaleDB 2.29.2). Keep refresh windows inside the source retention (1h from now()-7d, 4h from now()-10d).
 - 2026-09-01: Don't leave `[privilege_escalation] become = True` as a global
   ansible.cfg default in a mixed root/rootless-user playbook — scope `become:
   true` to the specific root-requiring tasks only.

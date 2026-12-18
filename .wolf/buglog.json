@@ -571,5 +571,23 @@
     "related_bugs": [],
     "occurrences": 1,
     "last_seen": "2026-10-22T10:15:00"
+  },
+  {
+    "id": "bug-032",
+    "timestamp": "2026-11-30T18:04:31",
+    "error_message": "Re-running the playbook would delete all metrics_1h/metrics_4h history older than raw retention (7 days)",
+    "file": "roles/timescaledb/files/init/03-policies.sql (+ deploy/compose/timescaledb/03-policies.sql)",
+    "root_cause": "03-policies.sql is re-applied on every deploy and ended with CALL refresh_continuous_aggregate(..., NULL, NULL). drop_chunks (retention) invalidates the dropped range; a refresh over it re-aggregates empty source data and deletes rollup rows. Verified on TimescaleDB 2.29.2: 1h/4h min went 11-10 -> 11-23.",
+    "fix": "Bounded priming windows inside the source retention: metrics_1h from now()-7 days, metrics_4h from now()-10 days. Tested: fresh install OK, redeploy keeps history, outage catch-up within 7 days still aggregates.",
+    "tags": [
+      "timescaledb",
+      "continuous-aggregate",
+      "retention",
+      "data-loss",
+      "ansible"
+    ],
+    "related_bugs": [],
+    "occurrences": 1,
+    "last_seen": "2026-11-30T18:04:31"
   }
 ]

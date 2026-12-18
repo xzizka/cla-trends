@@ -36,6 +36,15 @@ ALTER MATERIALIZED VIEW metrics_1h SET (
 SELECT add_compression_policy('metrics_1h', INTERVAL '30 days', if_not_exists => true);
 
 -- Prime both continuous aggregates so they aren't empty until their first
--- scheduled refresh runs.
-CALL refresh_continuous_aggregate('metrics_1h', NULL, NULL);
-CALL refresh_continuous_aggregate('metrics_4h', NULL, NULL);
+-- scheduled refresh runs (and catch up after an importer outage).
+--
+-- The windows MUST stay inside the source's retention. drop_chunks (the
+-- retention jobs above) invalidates the dropped range, and a refresh over
+-- it re-aggregates "no data" = DELETES the rollup rows there. A NULL start
+-- here wiped all 1h/4h history older than 7 days on every deploy
+-- (verified on TimescaleDB 2.29.2).
+--   metrics_1h <- metrics_raw, raw kept 7 days  -> window from now() - 7 days
+--   metrics_4h <- metrics_1h, 1h kept 90 days   -> window from now() - 10 days
+--     (1h only changes inside its own 7-day window; 10 = the 4h policy)
+CALL refresh_continuous_aggregate('metrics_1h', now() - INTERVAL '7 days', NULL);
+CALL refresh_continuous_aggregate('metrics_4h', now() - INTERVAL '10 days', NULL);
